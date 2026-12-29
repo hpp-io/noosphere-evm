@@ -291,6 +291,7 @@ deploy-hpp-mainnet:
 # Source verification (verify-base-sepolia / verify-base):
 #   VERIFIER=blockscout (default)  uses BASE_SEPOLIA_EXPLORER_API_URL / BASE_EXPLORER_API_URL
 #   VERIFIER=etherscan             uses ETHERSCAN_API_KEY (Basescan)
+#   VERIFIER=sourcify              needs no key; use it when the explorer API is rate limited
 # =============================================================================
 BASE_SEPOLIA_CHAIN_ID := 84532
 BASE_CHAIN_ID := 8453
@@ -374,8 +375,11 @@ _base-verify: _base-check-chain _base-check-env
 	elif [ "$(VERIFIER)" = "blockscout" ]; then \
 		verifier_args="--verifier blockscout --verifier-url $(BASE_VERIFIER_URL)"; \
 		echo "=> Verifying core contracts on $(BASE_NETWORK) ($(BASE_VERIFIER_URL))..."; \
+	elif [ "$(VERIFIER)" = "sourcify" ]; then \
+		verifier_args="--verifier sourcify"; \
+		echo "=> Verifying core contracts on $(BASE_NETWORK) (sourcify)..."; \
 	else \
-		echo "ERROR: VERIFIER must be 'blockscout' or 'etherscan'."; \
+		echo "ERROR: VERIFIER must be 'blockscout', 'etherscan' or 'sourcify'."; \
 		exit 1; \
 	fi; \
 	forge script scripts/DeployMainnet.sol:DeployMainnet \
