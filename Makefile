@@ -13,7 +13,7 @@ endif
 # -----------------------------------------------------------------------------
 # PHONY targets (force these to run even if a file with the same name exists)
 # -----------------------------------------------------------------------------
-.PHONY: all install clean build test format docs snapshot diff deploy deploy-anvil deploy-hpp-sepolia deploy-hpp-mainnet deploy-mainnet-test-sepolia deploy-mainnet-full deploy-vrf deploy-vrf-hpp-sepolia deploy-vrf-hpp-mainnet register-epoch register-epoch-mainnet verify-contracts verify-deployment fund-accounts
+.PHONY: all install clean build test format docs snapshot diff deploy deploy-anvil deploy-hpp-sepolia deploy-hpp-mainnet deploy-base-sepolia deploy-base verify-base-sepolia verify-base _base-check-chain _base-check-env _base-deploy _base-verify deploy-mainnet-test-sepolia deploy-mainnet-full deploy-vrf deploy-vrf-hpp-sepolia deploy-vrf-hpp-mainnet register-epoch register-epoch-mainnet verify-contracts verify-deployment fund-accounts
 
 # -----------------------------------------------------------------------------
 # Default target: run dependency install -> clean -> format -> build -> test
@@ -273,6 +273,120 @@ deploy-hpp-mainnet:
 		--sig "run(address,address)" $(PRODUCTION_OWNER_ADDR) $(INITIAL_FEE_RECIPIENT_ADDR)
 	@echo ""
 	@echo "NOTE: Run 'make verify-contracts' after explorer indexes the contracts."
+
+# =============================================================================
+# BASE DEPLOYMENT (core contracts only)
+# =============================================================================
+# Deploys Router, Coordinator, SubscriptionBatchReader, WalletFactory and
+# ImmediateFinalizeVerifier with scripts/DeployMainnet.sol. NoosphereVRF is not
+# deployed on Base: it depends on the ArbSys precompile.
+#
+# Requires: RPC_URL, PRIVATE_KEY, PRODUCTION_OWNER_ADDR,
+#           INITIAL_FEE_RECIPIENT_ADDR, IMMEDIATE_FINALIZE_VERIFIER_OWNER_ADDR
+# See .env.base.example.
+#
+# The targets refuse to run unless RPC_URL reports the expected chain ID, so a
+# .env that points at another network cannot be broadcast by mistake.
+#
+# Source verification (verify-base-sepolia / verify-base):
+#   VERIFIER=blockscout (default)  uses BASE_SEPOLIA_EXPLORER_API_URL / BASE_EXPLORER_API_URL
+#   VERIFIER=etherscan             uses ETHERSCAN_API_KEY (Basescan)
+# =============================================================================
+BASE_SEPOLIA_CHAIN_ID := 84532
+BASE_CHAIN_ID := 8453
+BASE_SEPOLIA_EXPLORER_API_URL ?= https://base-sepolia.blockscout.com/api/
+BASE_EXPLORER_API_URL ?= https://base.blockscout.com/api/
+VERIFIER ?= blockscout
+
+deploy-base-sepolia:
+	@$(MAKE) --no-print-directory _base-deploy BASE_NETWORK="Base Sepolia" BASE_EXPECTED_CHAIN_ID=$(BASE_SEPOLIA_CHAIN_ID)
+	@echo ""
+	@echo "NOTE: Run 'make verify-base-sepolia' after the explorer indexes the contracts."
+
+deploy-base:
+	@echo ""
+	@echo "  You are about to deploy the core contracts to Base mainnet."
+	@echo "  Protocol owner:        $(PRODUCTION_OWNER_ADDR)"
+	@echo "  Verifier owner:        $(IMMEDIATE_FINALIZE_VERIFIER_OWNER_ADDR)"
+	@echo "  Initial Fee Recipient: $(INITIAL_FEE_RECIPIENT_ADDR)"
+	@read -p "Deploy to Base mainnet? [y/N] " confirm && [ "$$confirm" = "y" ] || exit 1
+	@$(MAKE) --no-print-directory _base-deploy BASE_NETWORK="Base" BASE_EXPECTED_CHAIN_ID=$(BASE_CHAIN_ID)
+	@echo ""
+	@echo "NOTE: Run 'make verify-base' after the explorer indexes the contracts."
+	@echo "NOTE: The protocol owner must call acceptOwnership() on Router and Coordinator."
+
+verify-base-sepolia:
+	@$(MAKE) --no-print-directory _base-verify BASE_NETWORK="Base Sepolia" BASE_EXPECTED_CHAIN_ID=$(BASE_SEPOLIA_CHAIN_ID) BASE_VERIFIER_URL=$(BASE_SEPOLIA_EXPLORER_API_URL)
+
+verify-base:
+	@$(MAKE) --no-print-directory _base-verify BASE_NETWORK="Base" BASE_EXPECTED_CHAIN_ID=$(BASE_CHAIN_ID) BASE_VERIFIER_URL=$(BASE_EXPLORER_API_URL)
+
+# Internal: fail unless RPC_URL is set and reports BASE_EXPECTED_CHAIN_ID.
+_base-check-chain:
+	@if [ -z "$(RPC_URL)" ]; then \
+		echo "ERROR: RPC_URL is required."; \
+		exit 1; \
+	fi
+	@actual=$$(cast chain-id --rpc-url $(RPC_URL)) || { echo "ERROR: could not read the chain ID from RPC_URL."; exit 1; }; \
+	if [ "$$actual" != "$(BASE_EXPECTED_CHAIN_ID)" ]; then \
+		echo "ERROR: RPC_URL reports chain ID $$actual, expected $(BASE_EXPECTED_CHAIN_ID) ($(BASE_NETWORK))."; \
+		exit 1; \
+	fi
+
+# Internal: fail unless every variable DeployMainnet.sol needs is set.
+_base-check-env:
+	@if [ -z "$(PRIVATE_KEY)" ] || [ -z "$(PRODUCTION_OWNER_ADDR)" ] \
+		|| [ -z "$(INITIAL_FEE_RECIPIENT_ADDR)" ] \
+		|| [ -z "$(IMMEDIATE_FINALIZE_VERIFIER_OWNER_ADDR)" ]; then \
+		echo "ERROR: PRIVATE_KEY, PRODUCTION_OWNER_ADDR, INITIAL_FEE_RECIPIENT_ADDR, and IMMEDIATE_FINALIZE_VERIFIER_OWNER_ADDR are required."; \
+		exit 1; \
+	fi
+
+# Internal: deploy the core contracts to the network selected by the caller.
+_base-deploy: _base-check-chain _base-check-env
+	@echo "=> Deploying core contracts to $(BASE_NETWORK)..."
+	@echo "  Chain ID:              $(BASE_EXPECTED_CHAIN_ID)"
+	@echo "  Deployer:              (address derived from PRIVATE_KEY)"
+	@echo "  Protocol owner:        $(PRODUCTION_OWNER_ADDR)"
+	@echo "  Verifier owner:        $(IMMEDIATE_FINALIZE_VERIFIER_OWNER_ADDR)"
+	@echo "  Initial Fee Recipient: $(INITIAL_FEE_RECIPIENT_ADDR)"
+	@forge script scripts/DeployMainnet.sol:DeployMainnet \
+		--skip-simulation \
+		--gas-estimate-multiplier 130 \
+		--optimize \
+		--optimizer-runs 1000000 \
+		--extra-output-files abi \
+		--rpc-url $(RPC_URL) \
+		--chain-id $(BASE_EXPECTED_CHAIN_ID) \
+		--private-key $(PRIVATE_KEY) \
+		--broadcast \
+		--sig "run(address,address)" $(PRODUCTION_OWNER_ADDR) $(INITIAL_FEE_RECIPIENT_ADDR)
+
+# Internal: verify the source of the contracts recorded in the broadcast artifacts.
+_base-verify: _base-check-chain _base-check-env
+	@if [ "$(VERIFIER)" = "etherscan" ]; then \
+		if [ -z "$(ETHERSCAN_API_KEY)" ]; then \
+			echo "ERROR: ETHERSCAN_API_KEY is required when VERIFIER=etherscan."; \
+			exit 1; \
+		fi; \
+		verifier_args="--verifier etherscan --etherscan-api-key $(ETHERSCAN_API_KEY)"; \
+		echo "=> Verifying core contracts on $(BASE_NETWORK) (etherscan)..."; \
+	elif [ "$(VERIFIER)" = "blockscout" ]; then \
+		verifier_args="--verifier blockscout --verifier-url $(BASE_VERIFIER_URL)"; \
+		echo "=> Verifying core contracts on $(BASE_NETWORK) ($(BASE_VERIFIER_URL))..."; \
+	else \
+		echo "ERROR: VERIFIER must be 'blockscout' or 'etherscan'."; \
+		exit 1; \
+	fi; \
+	forge script scripts/DeployMainnet.sol:DeployMainnet \
+		--rpc-url $(RPC_URL) \
+		--chain-id $(BASE_EXPECTED_CHAIN_ID) \
+		--private-key $(PRIVATE_KEY) \
+		--optimize --optimizer-runs 1000000 \
+		--verify \
+		$$verifier_args \
+		--resume \
+		--sig "run(address,address)" $(PRODUCTION_OWNER_ADDR) $(INITIAL_FEE_RECIPIENT_ADDR)
 
 # -----------------------------------------------------------------------------
 # Deploy NoosphereVRF singleton

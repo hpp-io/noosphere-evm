@@ -102,9 +102,12 @@ contract DeployMainnet is Script {
         console.log("==============================");
         console.log("");
         console.log("NEXT STEPS:");
-        console.log("  1. Fund Protocol Safe with gas via Ops dashboard");
+        console.log("  1. Fund Protocol Safe with gas");
         console.log("  2. Protocol Safe: call Router.acceptOwnership()");
         console.log("  3. Protocol Safe: call Coordinator.acceptOwnership()");
-        console.log("  4. Deploy VRF: make deploy-vrf-hpp-mainnet");
+        // NoosphereVRF depends on the ArbSys precompile, so it is only deployed on HPP.
+        if (block.chainid == 190415 || block.chainid == 181228) {
+            console.log("  4. Deploy VRF: make deploy-vrf-hpp-mainnet");
+        }
     }
 }
