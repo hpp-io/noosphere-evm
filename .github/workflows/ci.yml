@@ -19,6 +19,9 @@ jobs:
 
       - name: Install Foundry
         uses: foundry-rs/foundry-toolchain@v1
+        with:
+          # Pinned so that toolchain releases do not change test behavior.
+          version: v1.4.4
 
       - name: Show Forge version
         run: |
